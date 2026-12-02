@@ -113,7 +113,7 @@ retry on cold boot).
 ```
 gate/      server, fast-boot script, systemd unit + ROCm drop-in, pinned deps, patches
 plugin/    Hermes context-engine plugin (master copy) + update guard
-client/    minimal standalone client + API notes
+client/    minimal standalone client + API notes; pi-gate-compaction.ts extension for pi (pi-coding-agent)
 bench/     frozen needle sets, harness, full model-battle results
 docs/      API spec, pitfalls, VRAM budgets (RU twins: *.ru.md)
 scripts/   deploy.sh, healthcheck.sh
