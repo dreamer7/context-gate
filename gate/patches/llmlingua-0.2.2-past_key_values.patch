@@ -1,0 +1,14 @@
+--- prompt_compressor.py.bak	2026-12-01 12:33:13.959042251 +0000
++++ prompt_compressor.py	2026-12-01 12:33:13.974042184 +0000
+@@ -185,10 +185,8 @@
+         end = min(end, past_length + self.max_position_embeddings)
+         with torch.no_grad():
+             response = self.model(
+-                input_ids[:, past_length:end],
++                input_ids=input_ids[:, past_length:end],
+                 attention_mask=attention_mask[:, :end],
+-                past_key_values=past_key_values,
+-                use_cache=True,
+             )
+             past_key_values = response.past_key_values
+ 

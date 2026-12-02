@@ -1,0 +1,20 @@
+[Unit]
+Description=LLMLingua-2 extractive compression gate
+After=network.target
+
+[Service]
+User=contextgate
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+# AMD RDNA2 consumer cards under ROCm (gfx1031 -> gfx1030 ISA):
+Environment=HSA_OVERRIDE_GFX_VERSION=10.3.0
+Environment=LD_LIBRARY_PATH=/opt/rocm/lib
+Environment=GATE_PORT=8101
+Environment=GATE_IDLE_S=120
+Environment=GATE_SD=/opt/context-gate/sd_fp16.pt
+ExecStart=/opt/context-gate/venv/bin/python /opt/context-gate/gate_server.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
