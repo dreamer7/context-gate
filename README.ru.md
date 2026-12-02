@@ -114,7 +114,7 @@ update-guard, который переносит наши патчи плагин
 ```
 gate/      сервер, скрипт быстрого старта, systemd-юнит + ROCm drop-in, пины, патчи
 plugin/    context-engine плагин Hermes (мастер-копия) + update guard
-client/    минимальный независимый клиент + заметки по API
+client/    минимальный независимый клиент + заметки по API; + расширение-клиент для pi (pi-coding-agent)
 bench/     замороженные наборы игл, харнесс, полные результаты баттл-матрицы
 docs/      спецификация API, ловушки, VRAM-бюджеты — есть русские версии (*.ru.md)
 scripts/   deploy.sh, healthcheck.sh
