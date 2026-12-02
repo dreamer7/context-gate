@@ -1,5 +1,6 @@
 # Gate API
 
+[Русская версия](api.ru.md)
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/health` | — | `{"ok":true,"loaded":bool,"on_gpu":bool,"ms_load":N}` |

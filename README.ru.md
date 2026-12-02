@@ -116,7 +116,7 @@ gate/      сервер, скрипт быстрого старта, systemd-ю�
 plugin/    context-engine плагин Hermes (мастер-копия) + update guard
 client/    минимальный независимый клиент + заметки по API
 bench/     замороженные наборы игл, харнесс, полные результаты баттл-матрицы
-docs/      спецификация API, ловушки, VRAM-бюджеты
+docs/      спецификация API, ловушки, VRAM-бюджеты — есть русские версии (*.ru.md)
 scripts/   deploy.sh, healthcheck.sh
 ```
 

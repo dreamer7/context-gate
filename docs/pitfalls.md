@@ -1,5 +1,6 @@
 # Pitfalls (each one cost us a debugging session)
 
+[Русская версия](pitfalls.ru.md)
 1. **hipBLASLt/MIOpen JIT is per-process.** A fresh llama-server/torch process pays
    24–60 s of kernel compilation on ROCm; the second forward in the same process is 20 s→1.2 s.
    This is *why* the gate is a resident daemon, and why idle-suspend uses in-process
