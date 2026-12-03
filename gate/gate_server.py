@@ -31,23 +31,33 @@ _state = {"pc": None, "ms_load": 0, "lock": threading.Lock(),
 def _load():
     t0 = time.time()
     import torch
+    _stamp = lambda m: print(f"gate: load+{time.time()-t0:.1f}s {m}", flush=True)
     from llmlingua import PromptCompressor
     sd_path = os.environ.get("GATE_SD", "./llmlingua-gate/sd_fp16.pt")
+    # NOTE: without GATE_SD the default is relative to the service WorkingDirectory
+    # (systemd default '/') — set GATE_SD to an absolute path in the unit, otherwise
+    # boot silently falls back to the slow fp32-from-hub path (~300 s).
     if os.path.exists(sd_path):
         # Fast boot (~20s): fp16 state_dict from disk. fp32 on GPU is ~300s on this
         # stack (pathological torch H2D under HSA override) — never take that path.
         from transformers import AutoConfig, AutoModelForTokenClassification
         cfg = AutoConfig.from_pretrained(MODEL)
+        _stamp("config")
         model = AutoModelForTokenClassification.from_config(cfg).half()
-        model.load_state_dict(torch.load(sd_path, map_location="cpu"), strict=False)
+        _stamp("from_config fp16")
+        model.load_state_dict(torch.load(sd_path, map_location="cpu", weights_only=True), strict=False)
+        _stamp("sd_fp16 from disk")
         model = model.to("cuda:0").eval()
+        _stamp("model->cuda")
         pc = PromptCompressor(model_name=MODEL, device_map="cpu", use_llmlingua2=True,
                               llmlingua2_config={"max_batch_size": 24})
+        _stamp("PromptCompressor ctor")
         pc.model = model
         pc.device = "cuda:0"
         # PromptCompressor.__init__ still downloaded/loaded the fp32 original on CPU
         # (~2.2 GB RAM) which we just replaced with our fp16 model — reclaim now.
         import gc; gc.collect()
+        _stamp("gc done")
     else:
         pc = PromptCompressor(model_name=MODEL, device_map="cuda:0", use_llmlingua2=True,
                               llmlingua2_config={"max_batch_size": 24})
