@@ -21,6 +21,7 @@ disables (always-resident mode).
 import json, os, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+BATCH = int(os.environ.get("GATE_BATCH", "24"))
 MODEL = os.environ.get("GATE_MODEL", "microsoft/llmlingua-2-xlm-roberta-large-meetingbank")
 PORT = int(os.environ.get("GATE_PORT", "8101"))
 IDLE_S = float(os.environ.get("GATE_IDLE_S", "120"))
@@ -52,7 +53,7 @@ def _load():
         model = model.to("cuda:0").eval()
         _stamp("model->cuda")
         pc = PromptCompressor(model_name=MODEL, device_map="cpu", use_llmlingua2=True,
-                              llmlingua2_config={"max_batch_size": 24})
+                              llmlingua2_config={"max_batch_size": BATCH})
         _stamp("PromptCompressor ctor")
         pc.model = model
         pc.device = "cuda:0"
@@ -62,7 +63,7 @@ def _load():
         _stamp("gc done")
     else:
         pc = PromptCompressor(model_name=MODEL, device_map="cuda:0", use_llmlingua2=True,
-                              llmlingua2_config={"max_batch_size": 24})
+                              llmlingua2_config={"max_batch_size": BATCH})
         pc.model = pc.model.half()
         try:
             os.makedirs(os.path.dirname(sd_path), exist_ok=True)
@@ -152,6 +153,12 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n).decode())
             text = req["text"]
             rate = float(req.get("rate", 0.4))
+            ft = req.get("force_tokens") or []
+            if not isinstance(ft, list) or any(not isinstance(x, str) for x in ft):
+                return self._send(400, {"error": "force_tokens must be a list of strings"})
+            if len(ft) > 100:  # llmlingua max_force_token
+                return self._send(400, {"error": "force_tokens > 100"})
+            drop_consec = bool(req.get("drop_consecutive", False))
         except Exception as e:
             return self._send(400, {"error": f"bad request: {e}"})
         if not (0.05 <= rate <= 0.95):
@@ -172,7 +179,8 @@ class H(BaseHTTPRequestHandler):
                 _state["on_gpu"] = True
                 ms_wake = int((time.time() - tw) * 1000)
                 print(f"gate: auto-wake to VRAM in {ms_wake}ms", flush=True)
-            res = _state["pc"].compress_prompt([text], rate=rate, target_token=-1)
+            res = _state["pc"].compress_prompt([text], rate=rate, target_token=-1,
+                                               force_tokens=ft, drop_consecutive=drop_consec)
             out = res["compressed_prompt"]
             _state["last_activity"] = time.time()
             if len(out) >= len(text):
