@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Resident LLMLingua-2 extractive-compression gate on the vision-box 6700.
 
-HTTP API (stdlib http.server, single worker thread — compression is serialized by design):
+HTTP API (stdlib ThreadingHTTPServer — one thread per request; /compress serialized via
+lock; socket read timeout 30s so a half-dead client cannot pin a thread forever):
   GET  /health      -> {"ok":true,"loaded":bool,"on_gpu":bool,"ms_load":N}
   POST /compress    -> body JSON {"text": "...", "rate": 0.4}
                     -> {"compressed": "...", "ratio": x, "ms": N, "ms_wake": N?}
@@ -44,6 +45,9 @@ def _load():
                               llmlingua2_config={"max_batch_size": 24})
         pc.model = model
         pc.device = "cuda:0"
+        # PromptCompressor.__init__ still downloaded/loaded the fp32 original on CPU
+        # (~2.2 GB RAM) which we just replaced with our fp16 model — reclaim now.
+        import gc; gc.collect()
     else:
         pc = PromptCompressor(model_name=MODEL, device_map="cuda:0", use_llmlingua2=True,
                               llmlingua2_config={"max_batch_size": 24})
@@ -84,6 +88,10 @@ def _idle_watchdog():
 
 
 class H(BaseHTTPRequestHandler):
+    # socketserver StreamRequestHandler applies this to the connection: a client that
+    # sends Content-Length then dies mid-body must not hang the handler thread forever
+    timeout = 30
+
     def log_message(self, fmt, *args):
         print(time.strftime("%H:%M:%S"), self.command, self.path, flush=True)
 
@@ -134,6 +142,12 @@ class H(BaseHTTPRequestHandler):
             rate = float(req.get("rate", 0.4))
         except Exception as e:
             return self._send(400, {"error": f"bad request: {e}"})
+        if not (0.05 <= rate <= 0.95):
+            return self._send(400, {"error": f"rate out of range: {rate}"})
+        if len(text) < 500:
+            # not worth waking the model for this — client should keep the original
+            return self._send(200, {"compressed": None, "ratio": 1.0, "ms": 0,
+                                    "note": "too short, use original"})
         t0 = time.time()
         if not _state["lock"].acquire(blocking=False):
             return self._send(429, {"error": "gate busy"})
