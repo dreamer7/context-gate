@@ -191,7 +191,7 @@ class ChunkedDigestCompressor(ContextCompressor):
         for pi, p in enumerate(pats):
             for m in p.finditer(tail):
                 t = m.group(0).rstrip(",.;:!?)'\"`]|\\=&")
-                if 8 <= len(t) <= 120:
+                if 8 <= len(t) <= 100:  # gate rejects force_tokens longer than 100
                     # boundary hygiene: an anchor must be a whole entity in the text,
                     # else replace() would fragment a bigger entity around it
                     e = m.start() + len(t)

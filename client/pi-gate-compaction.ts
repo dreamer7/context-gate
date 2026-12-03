@@ -40,7 +40,7 @@ function extractAnchors(body: string): string[] {
     let m: RegExpExecArray | null;
     while ((m = re.exec(tail)) !== null) {
       let t = m[0].replace(/[,.;:!?)'"`\]|\\=&]+$/, "");
-      if (t.length < 8 || t.length >= 120) continue;
+      if (t.length < 8 || t.length > 100) continue; // gate rejects force_tokens > 100
       const e = m.index + m[0].length;
       const nxt = tail.slice(e, e + 2);
       if (nxt[0] === "." && /[A-Za-z0-9]/.test(nxt[1] ?? "")) continue; // ends mid-word with dot
