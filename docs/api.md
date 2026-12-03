@@ -13,4 +13,10 @@
 - Loading state: `/compress` before model is ready → `503`. Poll `/health` after start.
 - Env knobs: `GATE_PORT` (8101), `GATE_IDLE_S` (120; 0 = always resident), `GATE_SD`
   (fp16 snapshot path, default `~/.cache/llmlingua-gate/sd_fp16.pt` — cwd-independent),
-  `GATE_MODEL` (HF id).
+  `GATE_MODEL` (HF id), `GATE_BATCH` (token-classifier batch, 24; raising it gave no
+  speedup and cost ~400MB VRAM floor — keep 24 on shared cards).
+- `force_tokens`: list of strings (<=100, keep each >=4-5 chars — `replace()` is naive
+  substring replacement; dedupe near-duplicates) always preserved verbatim. Measured:
+  anchors you pass survive 100%, zero ratio cost. Static delimiters don't help;
+  dynamic per-request extraction of rare paths/IDs/URLs is what works.
+  `drop_consecutive` (bool) collapses adjacent forced tokens.
