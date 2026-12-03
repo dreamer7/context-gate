@@ -19,6 +19,10 @@ commit hashes) survive byte-for-byte; the digest is token-efficient because it
 keeps *the original text* minus low-information tokens — unlike LLM
 summarization, it cannot hallucinate identifiers away.
 
+> Update 03.12: plugin client now extracts up to 40 dynamic anchors per
+> request (`force_tokens`) and the default rate is 0.3 — measured 11/14 adversarial
+> needles on a 207K-char corpus at ratio x3.3, scan cost 29 ms.
+
 ## Why extractive beats LLM-summarizer compaction
 
 | | context-gate (LLMLingua-2) | LLM summarizer (local 4–9B) | LLM summarizer (cloud flash) |

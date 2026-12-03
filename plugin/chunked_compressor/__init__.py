@@ -44,8 +44,8 @@ ATTEMPT_BUDGET_S = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_BUDGET_S", "5
 # (vs ~8 min + needle loss for the generative path). Battle matrix 01.12.2026: any generative
 # second phase over gate output DEGRADES verbatim retention, so gate output is the digest.
 # Set HERMES_CHUNKED_COMPRESSOR_GATE_URL="" to disable and use the legacy chunk loop.
-GATE_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_URL", "http://127.0.0.1:8101")
-GATE_RATE = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_RATE", "0.4") or 0.4)
+GATE_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_URL", "http://10.217.217.61:8101")
+GATE_RATE = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_RATE", "0.3") or 0.3)
 
 # Contract guard: this plugin overrides internal methods of the built-in compressor. If a Hermes
 # release renames/reworks them, importing must FAIL loudly (the loader then falls back to the
@@ -167,7 +167,7 @@ class ChunkedDigestCompressor(ContextCompressor):
         return batches
 
     # ── the single overridden call site ─────────────────────────────────────────
-    _ANCHOR_CAP = 20
+    _ANCHOR_CAP = 40  # gate budget allows 100; 40 tested >= cap60 on 207K corpus
     _ANCHOR_TAIL = 120_000  # scan the freshest tail only; anchors protect all occurrences
 
     def _extract_anchors(self, flat_body: str) -> list[str]:
@@ -214,8 +214,13 @@ class ChunkedDigestCompressor(ContextCompressor):
         kept: list[str] = []
         for t in cands[:60]:  # bounded work for the substring pass
             kept = [k for k in kept if k not in t]  # t supersedes shorter substrings
-            if any(t in k for k in kept):  # substring of a longer kept anchor
-                continue
+            inside = [k for k in kept if t in k]
+            if inside:
+                # long anchors: skip if fully contained in a longer kept one.
+                # short ones (bare filenames, KEY=VAL): allow as separate anchors
+                # only when they also occur outside those longer anchors.
+                if len(t) > 40 or cnt[t] <= sum(k.count(t) for k in inside):
+                    continue
             kept.append(t)
             if len(kept) >= self._ANCHOR_CAP:
                 break
