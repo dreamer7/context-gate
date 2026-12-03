@@ -187,7 +187,8 @@ class ChunkedDigestCompressor(ContextCompressor):
         from collections import Counter
         cnt: Counter = Counter()
         lastpos: dict[str, int] = {}
-        for p in pats:
+        patidx: dict[str, int] = {}
+        for pi, p in enumerate(pats):
             for m in p.finditer(tail):
                 t = m.group(0).rstrip(",.;:!?)'\"`]|\\=&")
                 if 8 <= len(t) <= 120:
@@ -206,14 +207,23 @@ class ChunkedDigestCompressor(ContextCompressor):
                         continue
                     cnt[t] += 1
                     lastpos[t] = max(lastpos.get(t, 0), e)
+                    patidx[t] = min(patidx.get(t, 99), pi)
         ARCHIVE_PTR = _re.compile(r"cache/pruned/\d{8}_")
+        # paths (pat 1) and filenames (pat 2) get a higher occurrence cap: in coding
+        # sessions the most-edited file is exactly the important one
         cands = [t for t, c in cnt.items()
-                 if 1 <= c <= 8 and not ARCHIVE_PTR.search(t)]
+                 if 1 <= c <= (20 if patidx.get(t, 9) in (1, 2) else 8)
+                 and not ARCHIVE_PTR.search(t)]
         # recency of last occurrence dominates, then rarity, then length
         cands.sort(key=lambda t: (-(lastpos[t] // 20000), cnt[t], -len(t)))
         kept: list[str] = []
         for t in cands[:60]:  # bounded work for the substring pass
-            kept = [k for k in kept if k not in t]  # t supersedes shorter substrings
+            # t supersedes shorter substrings — unless the short one has
+            # occurrences outside the longer anchors (hot bare filename + full path)
+            def _explained(k: str) -> bool:
+                others = sum(x.count(k) for x in kept if x is not k and k in x)
+                return len(k) > 40 or cnt[k] <= t.count(k) + others
+            kept = [k for k in kept if (k not in t) or not _explained(k)]
             inside = [k for k in kept if t in k]
             if inside:
                 # long anchors: skip if fully contained in a longer kept one.
