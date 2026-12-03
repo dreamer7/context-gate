@@ -4,10 +4,10 @@
 // verbatim anchors survive, zero LLM tokens, ~5 s per 150K chars.
 // Falls back to pi's native LLM summary if the gate is down or returns junk.
 //
-// Env: GATE_URL (default http://10.217.217.61:8101), GATE_RATE (default 0.3).
+// Env: GATE_URL (default http://127.0.0.1:8101), GATE_RATE (default 0.3).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const GATE = process.env.GATE_URL ?? "http://10.217.217.61:8101";
+const GATE = process.env.GATE_URL ?? "http://127.0.0.1:8101";
 const RATE = parseFloat(process.env.GATE_RATE ?? "0.3");
 const ANCHOR_CAP = 40;
 const ANCHOR_TAIL = 120_000; // scan the freshest tail only; anchors protect all occurrences
