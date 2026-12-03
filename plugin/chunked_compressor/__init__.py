@@ -167,6 +167,61 @@ class ChunkedDigestCompressor(ContextCompressor):
         return batches
 
     # ── the single overridden call site ─────────────────────────────────────────
+    _ANCHOR_CAP = 20
+    _ANCHOR_TAIL = 120_000  # scan the freshest tail only; anchors protect all occurrences
+
+    def _extract_anchors(self, flat_body: str) -> list[str]:
+        """Dynamic verbatim anchors: rare paths/IDs/URLs from the session tail.
+        Linear patterns only; >=6 chars so replace() can't eat word interiors;
+        substring-dedup + longest-first so a short anchor can't mangle a longer one."""
+        import re as _re
+        tail = flat_body[-self._ANCHOR_TAIL:]
+        pats = (
+            _re.compile(r"https?://\S+"),
+            _re.compile(r"(?:/[\w.-]+){2,}|\b[\w.-]+(?:/[\w.-]+)+"),
+            _re.compile(r"\b[\w.-]+\.(?:py|sh|conf|service|pt|gguf|json|db|log|md|txt|xz|yaml|img)\b"),
+            _re.compile(r"\b[0-9a-f]{7,40}\b"),
+            _re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"),
+            _re.compile(r"\b[A-Z][A-Z0-9_]{3,}=[\w./:@-]+"),
+        )
+        from collections import Counter
+        cnt: Counter = Counter()
+        lastpos: dict[str, int] = {}
+        for p in pats:
+            for m in p.finditer(tail):
+                t = m.group(0).rstrip(",.;:!?)'\"`]|\\=&")
+                if 8 <= len(t) <= 120:
+                    # boundary hygiene: an anchor must be a whole entity in the text,
+                    # else replace() would fragment a bigger entity around it
+                    e = m.start() + len(t)
+                    nxt = tail[e:e + 1]
+                    if nxt == "." :
+                        nxt2 = tail[e + 1:e + 2]
+                        if nxt2.isalnum():  # ".py.pre" style continuation only
+                            continue
+                    elif nxt and (nxt.isalnum() or nxt in "_/+-"):
+                        continue
+                    prv = tail[m.start() - 1:m.start()]
+                    if t[0] != "/" and prv and (prv.isalnum() or prv in "_-./"):
+                        continue
+                    cnt[t] += 1
+                    lastpos[t] = max(lastpos.get(t, 0), e)
+        ARCHIVE_PTR = _re.compile(r"cache/pruned/\d{8}_")
+        cands = [t for t, c in cnt.items()
+                 if 1 <= c <= 8 and not ARCHIVE_PTR.search(t)]
+        # recency of last occurrence dominates, then rarity, then length
+        cands.sort(key=lambda t: (-(lastpos[t] // 20000), cnt[t], -len(t)))
+        kept: list[str] = []
+        for t in cands[:60]:  # bounded work for the substring pass
+            kept = [k for k in kept if k not in t]  # t supersedes shorter substrings
+            if any(t in k for k in kept):  # substring of a longer kept anchor
+                continue
+            kept.append(t)
+            if len(kept) >= self._ANCHOR_CAP:
+                break
+        kept.sort(key=len, reverse=True)  # longest replace() first
+        return kept
+
     def _try_gate(self, flat_body: str) -> Optional[str]:
         """Extractive extractive-compression gate on the vision box; None = unavailable."""
         if not GATE_URL:
@@ -174,9 +229,13 @@ class ChunkedDigestCompressor(ContextCompressor):
         try:
             import json as _json
             import urllib.request
+            payload = {"text": flat_body, "rate": GATE_RATE}
+            anchors = self._extract_anchors(flat_body)
+            if anchors:
+                payload["force_tokens"] = anchors
             req = urllib.request.Request(
                 GATE_URL.rstrip("/") + "/compress",
-                data=_json.dumps({"text": flat_body, "rate": GATE_RATE}).encode(),
+                data=_json.dumps(payload).encode(),
                 headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(req, timeout=240) as r:
@@ -184,8 +243,8 @@ class ChunkedDigestCompressor(ContextCompressor):
             out = res.get("compressed")
             if out:
                 logger.info(
-                    "chunked_compressor: extractive gate digested %d -> %d chars (x%s, %sms)",
-                    len(flat_body), len(out), res.get("ratio"), res.get("ms"),
+                    "chunked_compressor: extractive gate digested %d -> %d chars (x%s, %sms, %d anchors)",
+                    len(flat_body), len(out), res.get("ratio"), res.get("ms"), len(anchors),
                 )
                 return "EXTRACTIVE VERBATIM-PRUNED DIGEST (LLMLingua-2; factual excerpts kept " \
                        "literally, filler removed; not a rewrite):\n\n" + out
