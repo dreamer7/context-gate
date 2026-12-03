@@ -85,6 +85,15 @@ class ChunkedDigestCompressor(ContextCompressor):
 
     def __init__(self, model: str = "chunked-placeholder", **kwargs: Any) -> None:
         # The loader instantiates with no args; the host calls update_model() right after.
+        # External engines never receive the host's compression.threshold (agent_init drops it),
+        # so read the same config key here to keep `hermes config set compression.threshold` live.
+        if "threshold_percent" not in kwargs:
+            try:
+                from hermes_cli.config import load_config
+                _thr = float(((load_config() or {}).get("compression") or {}).get("threshold", 0.86))
+            except Exception:
+                _thr = 0.86
+            kwargs["threshold_percent"] = _thr
         super().__init__(model=model, **kwargs)
 
     @property
