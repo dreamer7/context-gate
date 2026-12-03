@@ -170,6 +170,30 @@ class ChunkedDigestCompressor(ContextCompressor):
     _ANCHOR_CAP = 40  # gate budget allows 100; 40 tested >= cap60 on 207K corpus
     _ANCHOR_TAIL = 120_000  # scan the freshest tail only; anchors protect all occurrences
 
+    # ── rate-audit telemetry (shadow only; rate stays GATE_RATE until calibrated) ──
+    _CALL_PTR = None  # compiled lazily: identifier( style calls
+
+    def _code_density(self, body: str) -> float:
+        """0..1 'technical text' share, tail-weighted 50/50 (recent diffs hurt most).
+        Linear cost: char class count + indented-line chars + call-site matches."""
+        import re as _re
+        cls = self.__class__
+        if cls._CALL_PTR is None:
+            cls._CALL_PTR = _re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}\(")
+        def dens(text: str) -> float:
+            n = len(text) or 1
+            specials = sum(1 for ch in text if ch in "{}[]()/\\|=<>:;*`")
+            indent = sum(len(ln) for ln in text.splitlines() if ln[:2] in ("  ", "\t ") or ln[:1] == "\t")
+            calls = len(cls._CALL_PTR.findall(text)) * 10
+            return min(1.0, (specials + indent + calls) / n)
+        tail = body[-40_000:]
+        return 0.5 * dens(body) + 0.5 * dens(tail)
+
+    @staticmethod
+    def _shadow_rate(code_density: float) -> float:
+        """Linear map density -> rate, pending calibration from logged telemetry."""
+        return round(min(0.38, max(0.25, 0.25 + code_density * 0.30)), 3)
+
     def _extract_anchors(self, flat_body: str) -> list[str]:
         """Dynamic verbatim anchors: rare paths/IDs/URLs from the session tail.
         Linear patterns only; >=6 chars so replace() can't eat word interiors;
@@ -257,9 +281,12 @@ class ChunkedDigestCompressor(ContextCompressor):
                 res = _json.load(r)
             out = res.get("compressed")
             if out:
+                cd = self._code_density(flat_body)
                 logger.info(
-                    "chunked_compressor: extractive gate digested %d -> %d chars (x%s, %sms, %d anchors)",
+                    "chunked_compressor: extractive gate digested %d -> %d chars (x%s, %sms, %d anchors, "
+                    "rate=%s, code_density=%.3f, would_rate=%.3f)",
                     len(flat_body), len(out), res.get("ratio"), res.get("ms"), len(anchors),
+                    GATE_RATE, cd, self._shadow_rate(cd),
                 )
                 return "EXTRACTIVE VERBATIM-PRUNED DIGEST (LLMLingua-2; factual excerpts kept " \
                        "literally, filler removed; not a rewrite):\n\n" + out

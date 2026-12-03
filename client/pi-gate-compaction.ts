@@ -86,6 +86,24 @@ function extractAnchors(body: string): string[] {
   return kept;
 }
 
+// Shadow telemetry only: rate stays RATE; density+would_rate logged for calibration
+function codeDensity(body: string): number {
+  const CALL_RE = /[A-Za-z_][A-Za-z0-9_]{1,}\(/g;
+  const dens = (text: string): number => {
+    const n = text.length || 1;
+    let specials = 0;
+    for (const ch of text) if ("{}[]()/\\|=<>:;*`".includes(ch)) specials++;
+    let indent = 0;
+    for (const ln of text.split("\n")) if (ln.startsWith("  ") || ln.startsWith("\t ") || ln.startsWith("\t")) indent += ln.length;
+    CALL_RE.lastIndex = 0;
+    const calls = (text.match(CALL_RE)?.length ?? 0) * 10;
+    return Math.min(1, (specials + indent + calls) / n);
+  };
+  const tail = body.length > 40_000 ? body.slice(-40_000) : body;
+  return 0.5 * dens(body) + 0.5 * dens(tail);
+}
+const shadowRate = (cd: number) => Math.min(0.38, Math.max(0.25, 0.25 + cd * 0.3));
+
 function render(msg: any): string {
   const role = msg?.role ?? msg?.type ?? "msg";
   let text = "";
@@ -107,6 +125,7 @@ export default function (pi: ExtensionAPI) {
     for (const m of p.turnPrefixMessages) parts.push(render(m));
     const text = parts.filter(Boolean).join("\n\n");
     if (!text.trim()) return undefined;
+    const cd = codeDensity(text);
     try {
       const res = await fetch(`${GATE}/compress`, {
         method: "POST",
@@ -121,7 +140,7 @@ export default function (pi: ExtensionAPI) {
           summary: d.compressed,
           firstKeptEntryId: p.firstKeptEntryId,
           tokensBefore: p.tokensBefore,
-          details: { source: "context-gate", ratio: d.ratio, ms: d.ms, anchors: d.force_tokens_used ?? null, gate: GATE },
+          details: { source: "context-gate", ratio: d.ratio, ms: d.ms, anchors: d.force_tokens_used ?? null, rate: RATE, code_density: +cd.toFixed(3), would_rate: +shadowRate(cd).toFixed(3), gate: GATE },
         },
       };
     } catch {
