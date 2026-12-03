@@ -168,6 +168,9 @@ class ChunkedDigestCompressor(ContextCompressor):
 
     # ── the single overridden call site ─────────────────────────────────────────
     _ANCHOR_CAP = 40  # gate budget allows 100; 40 tested >= cap60 on 207K corpus
+    # compression floor: bodies below this many chars are kept verbatim
+    # (digest would cost tokens and gain nothing)
+    _MIN_DIGEST_CHARS = 2000
     _ANCHOR_TAIL = 120_000  # scan the freshest tail only; anchors protect all occurrences
 
     # ── rate-audit telemetry (shadow only; rate stays GATE_RATE until calibrated) ──
@@ -290,7 +293,11 @@ class ChunkedDigestCompressor(ContextCompressor):
                 )
                 return "EXTRACTIVE VERBATIM-PRUNED DIGEST (LLMLingua-2; factual excerpts kept " \
                        "literally, filler removed; not a rewrite):\n\n" + out
-            logger.info("chunked_compressor: gate passthrough (%s) — using legacy path", res.get("note") or res)
+            # gate declined only for text < 500 chars: an LLM digest of that
+            # costs more than it saves and rewrites verbatim detail.
+            # Return the body as-is — lossless, zero LLM tokens.
+            logger.info("chunked_compressor: gate passthrough (%s) — verbatim pass-through", res.get("note") or res)
+            return "VERBATIM PASS-THROUGH (too small to compress, kept as-is):\n\n" + flat_body
         except Exception as exc:
             logger.warning("chunked_compressor: gate unavailable (%s) — falling back to chunked LLM digest", exc)
         return None
@@ -300,6 +307,12 @@ class ChunkedDigestCompressor(ContextCompressor):
         total = sum(self._msg_tokens(m) for m in body)
         if not self._compression_cancelled():
             flat = "\n\n".join(str(m.get("content") or "") for m in self._clean_batch(body))
+            # Nothing worth digesting yet: keep verbatim — no gate call, no
+            # aux-LLM call, so an unavailable aux model can't throw here.
+            if len(flat) < self._MIN_DIGEST_CHARS:
+                logger.info("chunked_compressor: body %d chars < %d floor — verbatim pass-through",
+                            len(flat), self._MIN_DIGEST_CHARS)
+                return "VERBATIM PASS-THROUGH (too small to compress, kept as-is):\n\n" + flat
             digested = self._try_gate(flat)
             if digested is not None:
                 return digested
