@@ -12,4 +12,5 @@
 - `ratio >= 1.0` means the corpus was not compressible at this rate; original text returned.
 - Loading state: `/compress` before model is ready → `503`. Poll `/health` after start.
 - Env knobs: `GATE_PORT` (8101), `GATE_IDLE_S` (120; 0 = always resident), `GATE_SD`
-  (fp16 snapshot path), `GATE_MODEL` (HF id).
+  (fp16 snapshot path, default `~/.cache/llmlingua-gate/sd_fp16.pt` — cwd-independent),
+  `GATE_MODEL` (HF id).

@@ -33,10 +33,12 @@ def _load():
     import torch
     _stamp = lambda m: print(f"gate: load+{time.time()-t0:.1f}s {m}", flush=True)
     from llmlingua import PromptCompressor
-    sd_path = os.environ.get("GATE_SD", "./llmlingua-gate/sd_fp16.pt")
-    # NOTE: without GATE_SD the default is relative to the service WorkingDirectory
-    # (systemd default '/') — set GATE_SD to an absolute path in the unit, otherwise
-    # boot silently falls back to the slow fp32-from-hub path (~300 s).
+    sd_path = os.environ.get(
+        "GATE_SD",
+        os.path.expanduser("~/.cache/llmlingua-gate/sd_fp16.pt"))
+    # Default lives in the running user's cache dir (cwd-independent; a relative path
+    # would resolve against systemd's WorkingDirectory=/ and silently fall back to the
+    # slow fp32-from-hub path ~300s). GATE_SD env var overrides.
     if os.path.exists(sd_path):
         # Fast boot (~20s): fp16 state_dict from disk. fp32 on GPU is ~300s on this
         # stack (pathological torch H2D under HSA override) — never take that path.

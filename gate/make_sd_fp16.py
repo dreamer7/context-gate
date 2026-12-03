@@ -8,7 +8,7 @@ just does it up front, offline-friendly.
 """
 import os
 MODEL = os.environ.get("GATE_MODEL", "microsoft/llmlingua-2-xlm-roberta-large-meetingbank")
-OUT = os.environ.get("GATE_SD", "./llmlingua-gate/sd_fp16.pt")
+OUT = os.environ.get("GATE_SD", os.path.expanduser("~/.cache/llmlingua-gate/sd_fp16.pt"))
 import torch
 from llmlingua import PromptCompressor
 pc = PromptCompressor(model_name=MODEL, device_map="cpu", use_llmlingua2=True)
