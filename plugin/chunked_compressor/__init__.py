@@ -176,11 +176,13 @@ class ChunkedDigestCompressor(ContextCompressor):
         return batches
 
     # ── the single overridden call site ─────────────────────────────────────────
-    _ANCHOR_CAP = 40  # gate budget allows 100; 40 tested >= cap60 on 207K corpus
+    _ANCHOR_CAP = 96  # gate hard budget is 100; 05.12: 40→56→80→96, head+tail coverage A/B below
     # compression floor: bodies below this many chars are kept verbatim
     # (digest would cost tokens and gain nothing)
     _MIN_DIGEST_CHARS = 2000
     _ANCHOR_TAIL = 120_000  # scan the freshest tail only; anchors protect all occurrences
+    _ANCHOR_HEAD = 90_000   # 05.12: also scan the head zone — early-session identifiers
+                            # otherwise never become anchors and die in pruning
 
     # ── rate-audit telemetry (shadow only; rate stays GATE_RATE until calibrated) ──
     _CALL_PTR = None  # compiled lazily: identifier( style calls
@@ -212,48 +214,97 @@ class ChunkedDigestCompressor(ContextCompressor):
         substring-dedup + longest-first so a short anchor can't mangle a longer one."""
         import re as _re
         tail = flat_body[-self._ANCHOR_TAIL:]
+        head = flat_body[:self._ANCHOR_HEAD]
         pats = (
             _re.compile(r"https?://\S+"),
             _re.compile(r"(?:/[\w.-]+){2,}|\b[\w.-]+(?:/[\w.-]+)+"),
-            _re.compile(r"\b[\w.-]+\.(?:py|sh|conf|service|pt|gguf|json|db|log|md|txt|xz|yaml|img)\b"),
+            # filenames w/ known extension, optional extra dotted suffixes:
+            # gate_server.py / __init__.py.orig-20261202 / gate_server.py.pre-suspend-20261202
+            _re.compile(r"\b[\w.-]+\.(?:py|sh|conf|service|pt|gguf|json|db|log|md|txt|xz|yaml|img)(?:\.[\w-]+)*\b"),
             _re.compile(r"\b[0-9a-f]{7,40}\b"),
             _re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"),
             _re.compile(r"\b[A-Z][A-Z0-9_]{3,}=[\w./:@-]+"),
+            # 05.12: hyphen-joined latin term chains (llmlingua-2-xlm-roberta-large-meetingbank,
+            # pre-suspend-20261202) and Hermes session IDs (20261130_004407_7b48cda7)
+            _re.compile(r"\b[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}\b"),
+            _re.compile(r"\b\d{8}_\d{6}_[0-9a-f]{8}\b"),
         )
         from collections import Counter
         cnt: Counter = Counter()
         lastpos: dict[str, int] = {}
         patidx: dict[str, int] = {}
-        for pi, p in enumerate(pats):
-            for m in p.finditer(tail):
-                t = m.group(0).rstrip(",.;:!?)'\"`]|\\=&")
-                if 8 <= len(t) <= 100:  # gate rejects force_tokens longer than 100
-                    # boundary hygiene: an anchor must be a whole entity in the text,
-                    # else replace() would fragment a bigger entity around it
-                    e = m.start() + len(t)
-                    nxt = tail[e:e + 1]
-                    if nxt == "." :
-                        nxt2 = tail[e + 1:e + 2]
-                        if nxt2.isalnum():  # ".py.pre" style continuation only
+
+        def _scan(window: str, *, is_tail: bool) -> None:
+            for pi, p in enumerate(pats):
+                for m in p.finditer(window):
+                    t = m.group(0).rstrip(",.;:!?)'\"`]|\\=&")
+                    if 8 <= len(t) <= 100:  # gate rejects force_tokens longer than 100
+                        # boundary hygiene: an anchor must be a whole entity in the text,
+                        # else replace() would fragment a bigger entity around it
+                        e = m.start() + len(t)
+                        nxt = window[e:e + 1]
+                        if nxt == ".":
+                            nxt2 = window[e + 1:e + 2]
+                            if nxt2.isalnum():  # ".py.pre" continuation now belongs to the match
+                                continue
+                        elif nxt and (nxt.isalnum() or nxt in "_/+-"):
                             continue
-                    elif nxt and (nxt.isalnum() or nxt in "_/+-"):
-                        continue
-                    prv = tail[m.start() - 1:m.start()]
-                    if t[0] != "/" and prv and (prv.isalnum() or prv in "_-./"):
-                        continue
-                    cnt[t] += 1
-                    lastpos[t] = max(lastpos.get(t, 0), e)
-                    patidx[t] = min(patidx.get(t, 99), pi)
+                        prv = window[m.start() - 1:m.start()]
+                        if t[0] != "/" and prv and (prv.isalnum() or prv in "_-./"):
+                            continue
+                        cnt[t] += 1
+                        if is_tail:
+                            lastpos[t] = max(lastpos.get(t, -1), e)
+                        else:
+                            # head-only entities rank lowest on recency but still qualify
+                            lastpos.setdefault(t, -1)
+                        patidx[t] = min(patidx.get(t, 99), pi)
+
+        _scan(tail, is_tail=True)
+        _scan(head, is_tail=False)
         ARCHIVE_PTR = _re.compile(r"cache/pruned/\d{8}_")
+        # digest-format artifacts (compacted-digest mangles from our own format) are
+        # never legitimate verbatim identifiers — they squat anchor slots
+        ARTIFACT_PTR = _re.compile(
+            r"(?:tool_result|resolved_path|files_modified|assistant_call|exit_code"
+            r"|_modified/|_modified\b|_created/|_removed/|_path/|_call\b|_result\b)")
         # paths (pat 1) and filenames (pat 2) get a higher occurrence cap: in coding
         # sessions the most-edited file is exactly the important one
         cands = [t for t, c in cnt.items()
                  if 1 <= c <= (20 if patidx.get(t, 9) in (1, 2) else 8)
-                 and not ARCHIVE_PTR.search(t)]
+                 and not ARCHIVE_PTR.search(t) and not ARTIFACT_PTR.search(t)]
         # recency of last occurrence dominates, then rarity, then length
         cands.sort(key=lambda t: (-(lastpos[t] // 20000), cnt[t], -len(t)))
+        # 05.12: reserve slots for head-only entities — recency sort alone never
+        # lets them reach the cap on long sessions (the 207K head-zone needles).
+        # head window is scanned FIRST so its quota is filled before tail takes all slots.
+        _HEAD_QUOTA = 24
+        # head zone has no recency signal. Rank it per entity GROUP with sub-quotas:
+        # short KEY=VAL/IP/session IDs must not lose to long paths on length alone.
+        def _grp(t: str) -> int:
+            p = patidx.get(t, 9)
+            if p in (1, 2):
+                return 0  # paths / filenames
+            if p in (4, 5, 7):
+                return 1  # IPv4 / KEY=VAL / session id
+            return 2      # urls, hex, hyphen chains, other
+        head_cands = sorted((t for t in cands if lastpos[t] < 0),
+                            key=lambda t: (_grp(t), cnt[t], -len(t)))
+        _HEAD_SUB = {0: 18, 1: 6, 2: 6}
+        _seen_g: dict[int, int] = {}
+        head_sel = []
+        for t in head_cands:
+            g = _grp(t)
+            if _seen_g.get(g, 0) < _HEAD_SUB[g]:
+                head_sel.append(t)
+                _seen_g[g] = _seen_g.get(g, 0) + 1
+        scan_cands = head_sel + [t for t in cands if lastpos[t] >= 0][:70]
         kept: list[str] = []
-        for t in cands[:60]:  # bounded work for the substring pass
+        head_used = 0
+        for t in scan_cands:  # bounded work for the substring pass
+            is_head = lastpos[t] < 0
+            if is_head and head_used >= _HEAD_QUOTA:
+                continue
             # t supersedes shorter substrings — unless the short one has
             # occurrences outside the longer anchors (hot bare filename + full path)
             def _explained(k: str) -> bool:
@@ -268,6 +319,8 @@ class ChunkedDigestCompressor(ContextCompressor):
                 if len(t) > 40 or cnt[t] <= sum(k.count(t) for k in inside):
                     continue
             kept.append(t)
+            if is_head:
+                head_used += 1
             if len(kept) >= self._ANCHOR_CAP:
                 break
         kept.sort(key=len, reverse=True)  # longest replace() first
