@@ -46,6 +46,9 @@ ATTEMPT_BUDGET_S = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_BUDGET_S", "5
 # Set HERMES_CHUNKED_COMPRESSOR_GATE_URL="" to disable and use the legacy chunk loop.
 GATE_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_URL", "http://127.0.0.1:8101")
 GATE_RATE = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_RATE", "0.3") or 0.3)
+# GPU-диспетчер vision-бокса: перед боевым /compress просим паузу диффузии/VRAM-место,
+# после — освобождаем (гейт при релизе сразу сворачивается в RAM).
+DISP_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_DISPATCH_URL", "http://10.217.217.61:8090")
 
 # Contract guard: this plugin overrides internal methods of the built-in compressor. If a Hermes
 # release renames/reworks them, importing must FAIL loudly (the loader then falls back to the
@@ -330,9 +333,27 @@ class ChunkedDigestCompressor(ContextCompressor):
         """Extractive extractive-compression gate on the vision box; None = unavailable."""
         if not GATE_URL:
             return None
+        acquired = False
         try:
             import json as _json
             import urllib.request
+            if DISP_URL:
+                try:
+                    _req = urllib.request.Request(
+                        DISP_URL.rstrip("/") + "/gate/acquire",
+                        data=_json.dumps({"max_wait": 45}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(_req, timeout=90) as _r:
+                        _dec = _json.load(_r)
+                    if _dec.get("ok"):
+                        acquired = True
+                    else:
+                        logger.info("chunked_compressor: dispatcher denied acquire (%s) - cloud fallback",
+                                    _dec.get("note") or _dec)
+                        return None
+                except Exception as _exc:
+                    logger.info("chunked_compressor: dispatcher unreachable (%s) - direct gate as before", _exc)
             payload = {"text": flat_body, "rate": GATE_RATE}
             anchors = self._extract_anchors(flat_body)
             if anchors:
@@ -344,6 +365,8 @@ class ChunkedDigestCompressor(ContextCompressor):
             )
             with urllib.request.urlopen(req, timeout=240) as r:
                 res = _json.load(r)
+            if acquired:
+                self._disp_release()
             out = res.get("compressed")
             if out:
                 cd = self._code_density(flat_body)
@@ -361,8 +384,20 @@ class ChunkedDigestCompressor(ContextCompressor):
             logger.info("chunked_compressor: gate passthrough (%s) — verbatim pass-through", res.get("note") or res)
             return "VERBATIM PASS-THROUGH (too small to compress, kept as-is):\n\n" + flat_body
         except Exception as exc:
+            if acquired:
+                self._disp_release()
             logger.warning("chunked_compressor: gate unavailable (%s) — falling back to chunked LLM digest", exc)
         return None
+
+    def _disp_release(self) -> None:
+        """освободить диспетчер (снять паузу диффузии / running-билет); best-effort."""
+        try:
+            import urllib.request
+            urllib.request.urlopen(
+                urllib.request.Request(DISP_URL.rstrip("/") + "/gate/release", data=b"{}", method="POST"),
+                timeout=15).read()
+        except Exception:
+            pass
 
     def _call_summary_llm(self, messages: list[dict[str, str]], prompt_started_at: float) -> str:
         body = messages[1:]
