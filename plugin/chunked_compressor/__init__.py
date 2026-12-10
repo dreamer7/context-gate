@@ -399,7 +399,10 @@ class ChunkedDigestCompressor(ContextCompressor):
         except Exception:
             pass
 
-    def _call_summary_llm(self, messages: list[dict[str, str]], prompt_started_at: float) -> str:
+    def _call_summary_llm(self, messages: list[dict[str, str]], prompt_started_at: float,
+                          data_use: "frozenset[str]" = frozenset()) -> str:
+        # 10.12: core (post-08.12 release) passes a 3rd positional `data_use` arg — without it
+        # every compression died with TypeError -> deterministic fallback, gate never called.
         body = messages[1:]
         total = sum(self._msg_tokens(m) for m in body)
         if not self._compression_cancelled():
@@ -414,7 +417,7 @@ class ChunkedDigestCompressor(ContextCompressor):
             if digested is not None:
                 return digested
         if total <= CHUNK_TOKENS:
-            return super()._call_summary_llm(messages, prompt_started_at)
+            return super()._call_summary_llm(messages, prompt_started_at, data_use)
 
         system = messages[0]
         system = {
@@ -427,7 +430,7 @@ class ChunkedDigestCompressor(ContextCompressor):
         }
         batches = self._batch_body(body)
         if len(batches) <= 1:
-            return super()._call_summary_llm(messages, prompt_started_at)
+            return super()._call_summary_llm(messages, prompt_started_at, data_use)
         logger.info(
             "chunked_compressor: digest split into %d chunks (body ~%d tokens, chunk budget %d)",
             len(batches), total, CHUNK_TOKENS,
@@ -457,7 +460,7 @@ class ChunkedDigestCompressor(ContextCompressor):
                 )
                 msgs = [system, {"role": "user", "content": _MERGE_TEMPLATE.format(
                     index=index + 1, total=len(batches), digest=digest, segment=segment)}]
-            digest = super()._call_summary_llm(msgs, prompt_started_at)
+            digest = super()._call_summary_llm(msgs, prompt_started_at, data_use)
         return digest or ""
 
 
