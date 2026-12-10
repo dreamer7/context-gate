@@ -44,7 +44,7 @@ ATTEMPT_BUDGET_S = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_BUDGET_S", "5
 # (vs ~8 min + needle loss for the generative path). Battle matrix 01.12.2026: any generative
 # second phase over gate output DEGRADES verbatim retention, so gate output is the digest.
 # Set HERMES_CHUNKED_COMPRESSOR_GATE_URL="" to disable and use the legacy chunk loop.
-GATE_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_URL", "http://127.0.0.1:8101")
+GATE_URL = os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_URL", "http://10.217.217.61:8090/proxy/compress_gate")
 GATE_RATE = float(os.environ.get("HERMES_CHUNKED_COMPRESSOR_GATE_RATE", "0.3") or 0.3)
 # GPU-диспетчер vision-бокса: перед боевым /compress просим паузу диффузии/VRAM-место,
 # после — освобождаем (гейт при релизе сразу сворачивается в RAM).
