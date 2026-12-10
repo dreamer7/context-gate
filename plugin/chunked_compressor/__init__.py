@@ -341,7 +341,7 @@ class ChunkedDigestCompressor(ContextCompressor):
                 try:
                     _req = urllib.request.Request(
                         DISP_URL.rstrip("/") + "/gate/acquire",
-                        data=_json.dumps({"max_wait": 75}).encode(),
+                        data=_json.dumps({"max_wait": 75, "src": "hermes"}).encode(),
                         headers={"Content-Type": "application/json"},
                     )
                     with urllib.request.urlopen(_req, timeout=90) as _r:
